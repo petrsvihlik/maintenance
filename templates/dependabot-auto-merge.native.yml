@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   auto-merge:
-    uses: petrsvihlik/maintenance/.github/workflows/dependabot-auto-merge.yml@v1
+    uses: petrsvihlik/maintenance/.github/workflows/dependabot-auto-merge.yml@main
     with:
       mode: native
     secrets: inherit

@@ -66,7 +66,7 @@ Flag, don't fix, repos where:
 - `.github/dependabot.yml` is missing, has no `cooldown` (7 days is the convention), or
   doesn't group minor/patch updates.
 - the caller workflows from `templates/` are missing or point at something other than
-  `petrsvihlik/maintenance/...@v1`.
+  `petrsvihlik/maintenance/...@main`.
 - a caller's workflow runs ended in `startup_failure` (usually an action-policy or YAML
   problem; the PRs then never get auto-merge).
 

@@ -29,4 +29,5 @@ procedure is defined once here; the repos only carry thin callers.
 
 ## Versioning
 
-Callers pin `@v1`. Non-breaking changes move the `v1` tag; a breaking input change gets `v2`.
+Callers track `@main`, so a merge here takes effect in every repo on its next run. Keep
+input changes backward compatible; if one can't be, publish a tag and pin the callers to it.

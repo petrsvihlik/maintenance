@@ -23,5 +23,5 @@ concurrency:
 
 jobs:
   rebase-next:
-    uses: petrsvihlik/maintenance/.github/workflows/dependabot-rebase-queue.yml@v1
+    uses: petrsvihlik/maintenance/.github/workflows/dependabot-rebase-queue.yml@main
     secrets: inherit
