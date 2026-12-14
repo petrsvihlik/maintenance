@@ -12,9 +12,11 @@ name: Dependabot auto-merge (reusable)
 # The merge uses AUTOMATION_PAT when present: merges made with GITHUB_TOKEN emit no push
 # event, so on-push workflows (deploys, CodeQL, the rebase queue) would silently skip them.
 #
-# Major bumps are left open with a comment unless allow-major is true; the scheduled
-# Claude shepherd picks them up. The major check parses "from X to Y" in the PR title and
-# body (covers grouped PRs) instead of depending on dependabot/fetch-metadata.
+# Breaking bumps are left open with a comment unless allow-major is true; the scheduled
+# Claude shepherd picks them up. Eligibility parses every "from X to Y" in the PR title and
+# body (covers grouped PRs) instead of depending on dependabot/fetch-metadata: a major bump,
+# or a minor bump of a 0.x package, counts as breaking; drafts and PRs with no parseable
+# version are never merged.
 #
 # No PR code is checked out or executed here.
 
@@ -67,6 +69,23 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           PAT: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT }}
           GH_TOKEN: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT || github.token }}
+          ELIGIBILITY_JS: |
+            const raw = await new Promise((r) => { let d = ''; process.stdin.on('data', (c) => (d += c)); process.stdin.on('end', () => r(d)); });
+            const pr = JSON.parse(raw);
+            const author = (pr.author && (pr.author.login || pr.author)) || '';
+            if (author !== 'dependabot[bot]' && author !== 'app/dependabot') { console.log('skip: author is ' + author); process.exit(0); }
+            if (pr.isDraft) { console.log('skip: draft PR'); process.exit(0); }
+            const text = [pr.title || '', pr.body || ''].join('\n');
+            // Actions are often tagged with a bare major ("from 5 to 7"), so minor/patch default to 0.
+            const V = String.raw`v?(\d+)(?:\.(\d+))?(?:\.(\d+))?[\w.+-]*`;
+            const pairs = [...text.matchAll(new RegExp('from\\s+`?' + V + '`?\\s+to\\s+`?' + V, 'gi'))].map((m) => ({
+              from: { major: +m[1], minor: +(m[2] || 0) }, to: { major: +m[4], minor: +(m[5] || 0) }, raw: m[0] }));
+            if (!pairs.length) { console.log('skip: no parseable version bumps'); process.exit(0); }
+            for (const p of pairs) {
+              if (p.to.major !== p.from.major) { console.log('skip: major bump ' + p.raw); process.exit(0); }
+              if (p.from.major === 0 && p.to.minor !== p.from.minor) { console.log('skip: 0.x minor bump ' + p.raw); process.exit(0); }
+            }
+            console.log('merge');
         run: |
           set -euo pipefail
 
@@ -89,18 +108,21 @@ jobs:
             PR_NUMBER=$(jq -r '.number' <<<"$pr")
           fi
 
-          text=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,body --jq '.title + "\n" + .body')
-          is_major=$(grep -oiE 'from `?v?[0-9]+[^ `]*`? to `?v?[0-9]+' <<<"$text" \
-            | sed -E 's/[`v]//g; s/from ([0-9]+)[^ ]* to ([0-9]+).*/\1 \2/I' \
-            | awk '$1 != $2 { found=1 } END { print found ? "true" : "false" }')
-          echo "PR #$PR_NUMBER major=$is_major"
+          pr_json=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,body,author,isDraft)
+          verdict=$(node --input-type=module -e "$ELIGIBILITY_JS" <<<"$pr_json")
+          echo "PR #$PR_NUMBER verdict: $verdict"
+          case "$verdict" in
+            merge) is_major=false ;;
+            "skip: major"*|"skip: 0.x"*) is_major=true ;;
+            *) echo "::notice::not auto-merging: $verdict"; exit 0 ;;
+          esac
 
           if [ "$is_major" = "true" ] && [ "$ALLOW_MAJOR" != "true" ]; then
             if [ "$MODE" = "after-ci" ] || [ "$ACTION" = "opened" ]; then
-              existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '[.[] | select(.body | startswith("Major version update"))] | length')
+              existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '[.[] | select(.body | startswith("Breaking (major"))] | length')
               if [ "$existing" = "0" ]; then
                 gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
-                  "Major version update, not auto-merged. The scheduled dependency shepherd will try the upgrade; otherwise review and merge manually."
+                  "Breaking (major or 0.x minor) update, not auto-merged. The scheduled dependency shepherd will try the upgrade; otherwise review and merge manually."
               fi
             fi
             exit 0

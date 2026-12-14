@@ -29,8 +29,9 @@ repos:
     ci_workflow: Pull Request
     merge_mode: native
     rebase_queue: true
+    allow_major: true
     notes:
-      - Still runs its own dependabot-auto-merge.yml / dependabot-rebase-queue.yml; migrate to the central callers once the pilot has proven out.
+      - Majors are ungrouped in dependabot.yml so each lands on its own PR, and they auto-merge once CI is green. Secret is named DEPENDABOT_AUTOMATION_PAT (accepted by the central workflows).
       - Microsoft.CobaltCore comes from a private GitHub Packages feed; builds without COBALT_PACKAGES_TOKEN skip WopiHost.Cobalt (IncludeCobalt=false).
       - Renovate owns Aspire.* and container image pins; Dependabot ignores Aspire.*. Don't let both bots bump the same package.
       - TreatWarningsAsErrors and package validation are on; follow CLAUDE.md.
@@ -61,9 +62,9 @@ repos:
     build: dotnet build -c Release
     test: dotnet test -c Release
     ci_workflow: .NET Core
-    merge_mode: native
+    merge_mode: after-ci
     notes:
-      - Statiq static site; Dependabot PRs had no auto-merge before the central callers.
+      - Statiq static site. master is unprotected, so native auto-merge would merge before CI; after-ci waits for the .NET Core run instead.
 
   - name: wopihost-community
     default_branch: main
@@ -91,7 +92,7 @@ repos:
     stack: static
     merge_mode: native
     notes:
-      - No CI; only GitHub Actions are tracked by Dependabot.
+      - No CI and no branch protection, so non-major updates merge as soon as auto-merge is enabled. Only GitHub Actions are tracked by Dependabot.
       - Any commit touching a file in sw.js FILES must bump the CACHE version (see CLAUDE.md).
 
   - name: Microsoft.CobaltCore
@@ -103,9 +104,17 @@ repos:
         - netstandard2.0 stays in TargetFrameworks; only the netX.Y entry moves.
     build: dotnet build src/Microsoft.CobaltCore.sln -c Release
     ci_workflow: Build
+    merge_mode: after-ci
+    notes:
+      - Private package published to GitHub Packages and consumed by WopiHost (WopiHost.Cobalt).
+
+  - name: fi-compass
+    default_branch: main
+    private: true
+    stack: none
     merge_mode: manual
     notes:
-      - No dependabot.yml yet.
+      - Docs only so far. Onboard Dependabot and a caller once code and CI land.
 
   - name: petrsvihlik
     default_branch: master
