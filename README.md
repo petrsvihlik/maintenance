@@ -9,6 +9,7 @@ procedure is defined once here; the repos only carry thin callers.
 | `.github/workflows/dependabot-auto-merge.yml` | Reusable workflow: approves and merges non-major Dependabot PRs (`native` auto-merge mode for public repos, `after-ci` for private Free-plan repos). |
 | `.github/workflows/dependabot-rebase-queue.yml` | Reusable workflow: serially asks Dependabot to rebase PRs that fell behind, escalating to recreate when the rebase is a no-op. For repos that require up-to-date branches. |
 | `templates/` | The caller files to copy into a repo's `.github/workflows/`. |
+| `skills/dotnet-upgrade/` | Claude procedure for retargeting a repo to a new .NET major: a retarget PR (TFMs, SDK pin, LangVersion, CI, Docker, Microsoft.* packages, breaking changes), then a separate modernize PR adopting new C#/runtime features. |
 | `skills/dependency-pr-shepherd/` | Claude procedure for the scheduled dependency run: fixes what the workflows can't land, merges, reports. |
 
 ## Scheduled tasks (Claude, run on the subscription)
@@ -16,6 +17,7 @@ procedure is defined once here; the repos only carry thin callers.
 | Task | Skill | Schedule |
 |---|---|---|
 | Dependency PR shepherd | `skills/dependency-pr-shepherd` | daily |
+| .NET release check | `skills/dotnet-upgrade` | weekly, Monday 19:17 Prague; opens retarget PRs only when a `stack: dotnet` repo is behind the newest GA .NET |
 
 ## Onboarding a repo
 

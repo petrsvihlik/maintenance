@@ -7,6 +7,10 @@
 # allow_major:  shepherd may merge a major bump once build + tests pass
 # rebase_queue: default branch requires PRs to be up to date
 # notes:        repo-specific gotchas the shepherd must respect
+# dotnet:       optional, stack: dotnet only; read by skills/dotnet-upgrade
+#   previews:   true -> also retarget to .NET previews (default: GA releases only)
+#   skip:       true -> exclude from the weekly .NET upgrade check
+#   keep:       version pins the upgrade must leave alone, with the reason
 
 defaults:
   owner: petrsvihlik
@@ -17,6 +21,9 @@ repos:
   - name: WopiHost
     default_branch: master
     stack: dotnet
+    dotnet:
+      keep:
+        - wopi-validator.yml installs an extra 10.0.x SDK on purpose; the upstream WopiValidator NuGet only runs on .NET 10. Bump only once it ships a newer TFM.
     build: dotnet build WOPI.slnx
     test: dotnet test --solution WOPI.slnx
     ci_workflow: Pull Request
@@ -91,6 +98,9 @@ repos:
     default_branch: master
     private: true
     stack: dotnet
+    dotnet:
+      keep:
+        - netstandard2.0 stays in TargetFrameworks; only the netX.Y entry moves.
     build: dotnet build src/Microsoft.CobaltCore.sln -c Release
     ci_workflow: Build
     merge_mode: manual
