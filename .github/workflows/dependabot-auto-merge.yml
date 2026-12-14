@@ -12,7 +12,8 @@ name: Dependabot auto-merge (reusable)
 # The merge uses AUTOMATION_PAT when present: merges made with GITHUB_TOKEN emit no push
 # event, so on-push workflows (deploys, CodeQL, the rebase queue) would silently skip them.
 #
-# Breaking bumps are left open with a comment unless allow-major is true; the scheduled
+# Breaking bumps are left open with a comment unless allow-major is true (major GitHub
+# Actions bumps merge by default, see allow-major-actions); the scheduled
 # Claude shepherd picks them up. Eligibility parses every "from X to Y" in the PR title and
 # body (covers grouped PRs) instead of depending on dependabot/fetch-metadata: a major bump,
 # or a minor bump of a 0.x package, counts as breaking; drafts and PRs with no parseable
@@ -30,6 +31,10 @@ on:
       allow-major:
         type: boolean
         default: false
+      allow-major-actions:
+        description: "Auto-merge major GitHub Actions bumps once CI passes."
+        type: boolean
+        default: true
       post-merge-workflow:
         description: "Workflow file to dispatch on the default branch after an after-ci merge (e.g. deploy.yml)."
         type: string
@@ -61,6 +66,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           ALLOW_MAJOR: ${{ inputs.allow-major }}
+          ALLOW_MAJOR_ACTIONS: ${{ inputs.allow-major-actions }}
           POST_MERGE: ${{ inputs.post-merge-workflow }}
           REPO: ${{ github.repository }}
           ACTION: ${{ github.event.action }}
@@ -116,6 +122,13 @@ jobs:
             "skip: major"*|"skip: 0.x"*) is_major=true ;;
             *) echo "::notice::not auto-merging: $verdict"; exit 0 ;;
           esac
+
+          head_ref=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefName --jq .headRefName)
+          if [ "$is_major" = "true" ] && [ "$ALLOW_MAJOR_ACTIONS" = "true" ] \
+             && [[ "$head_ref" == dependabot/github_actions/* ]]; then
+            echo "Major GitHub Actions bump; allowed by allow-major-actions."
+            is_major=false
+          fi
 
           if [ "$is_major" = "true" ] && [ "$ALLOW_MAJOR" != "true" ]; then
             if [ "$MODE" = "after-ci" ] || [ "$ACTION" = "opened" ]; then
