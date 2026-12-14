@@ -29,8 +29,9 @@ repos:
     ci_workflow: Pull Request
     merge_mode: native
     rebase_queue: true
+    allow_major: true
     notes:
-      - Still runs its own dependabot-auto-merge.yml / dependabot-rebase-queue.yml; migrate to the central callers once the pilot has proven out.
+      - Majors are ungrouped in dependabot.yml so each lands on its own PR, and they auto-merge once CI is green. Secret is named DEPENDABOT_AUTOMATION_PAT (accepted by the central workflows).
       - Microsoft.CobaltCore comes from a private GitHub Packages feed; builds without COBALT_PACKAGES_TOKEN skip WopiHost.Cobalt (IncludeCobalt=false).
       - Renovate owns Aspire.* and container image pins; Dependabot ignores Aspire.*. Don't let both bots bump the same package.
       - TreatWarningsAsErrors and package validation are on; follow CLAUDE.md.
