@@ -1,0 +1,20 @@
+# Thin caller: the logic lives in petrsvihlik/maintenance. For repos with GitHub auto-merge
+# (public repos). Needs the AUTOMATION_PAT Actions secret.
+name: Dependabot auto-merge
+
+on:
+  # No PR code is checked out; the reusable workflow only runs gh commands.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  auto-merge:
+    uses: petrsvihlik/maintenance/.github/workflows/dependabot-auto-merge.yml@v1
+    with:
+      mode: native
+    secrets: inherit

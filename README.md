@@ -1,0 +1,32 @@
+# maintenance
+
+Central home for the maintenance automation shared by petrsvihlik's repositories. Each
+procedure is defined once here; the repos only carry thin callers.
+
+| Path | What it is |
+|---|---|
+| `repos.yml` | The repo inventory: default branch, stack, build/test commands, merge mode, gotchas. Add a repo here first. |
+| `.github/workflows/dependabot-auto-merge.yml` | Reusable workflow: approves and merges non-major Dependabot PRs (`native` auto-merge mode for public repos, `after-ci` for private Free-plan repos). |
+| `.github/workflows/dependabot-rebase-queue.yml` | Reusable workflow: serially asks Dependabot to rebase PRs that fell behind, escalating to recreate when the rebase is a no-op. For repos that require up-to-date branches. |
+| `templates/` | The caller files to copy into a repo's `.github/workflows/`. |
+| `skills/dependency-pr-shepherd/` | Claude procedure for the scheduled dependency run: fixes what the workflows can't land, merges, reports. |
+
+## Scheduled tasks (Claude, run on the subscription)
+
+| Task | Skill | Schedule |
+|---|---|---|
+| Dependency PR shepherd | `skills/dependency-pr-shepherd` | daily |
+
+## Onboarding a repo
+
+1. Add it to `repos.yml`.
+2. Copy the matching caller(s) from `templates/` into `.github/workflows/` and fill in the
+   placeholders (`CI_WORKFLOW_NAME`, `DEFAULT_BRANCH`).
+3. Add the `AUTOMATION_PAT` secret (fine-grained PAT owned by petrsvihlik: Contents and
+   Pull requests read/write on the repo) under **Settings → Secrets and variables →
+   Actions**. Personal accounts have no shared secrets, so this is per repo.
+4. Public repos: enable **Allow auto-merge** in the repo settings.
+
+## Versioning
+
+Callers pin `@v1`. Non-breaking changes move the `v1` tag; a breaking input change gets `v2`.

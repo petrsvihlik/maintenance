@@ -1,0 +1,105 @@
+# Inventory of repos the maintenance procedures cover. Skills read this file; it is the
+# single place to add a repo or change its policy.
+#
+# merge_mode:   native   -> GitHub auto-merge + branch protection (public repos)
+#               after-ci -> merge on CI success via workflow_run (private Free-plan repos)
+#               manual   -> no automation; the shepherd reports only
+# allow_major:  shepherd may merge a major bump once build + tests pass
+# rebase_queue: default branch requires PRs to be up to date
+# notes:        repo-specific gotchas the shepherd must respect
+
+defaults:
+  owner: petrsvihlik
+  timezone: Europe/Prague
+  allow_major: false
+
+repos:
+  - name: WopiHost
+    default_branch: master
+    stack: dotnet
+    build: dotnet build WOPI.slnx
+    test: dotnet test --solution WOPI.slnx
+    ci_workflow: Pull Request
+    merge_mode: native
+    rebase_queue: true
+    notes:
+      - Still runs its own dependabot-auto-merge.yml / dependabot-rebase-queue.yml; migrate to the central callers once the pilot has proven out.
+      - Microsoft.CobaltCore comes from a private GitHub Packages feed; builds without COBALT_PACKAGES_TOKEN skip WopiHost.Cobalt (IncludeCobalt=false).
+      - Renovate owns Aspire.* and container image pins; Dependabot ignores Aspire.*. Don't let both bots bump the same package.
+      - TreatWarningsAsErrors and package validation are on; follow CLAUDE.md.
+
+  - name: jsConnectAspNetCoreMvc
+    default_branch: master
+    stack: dotnet
+    build: dotnet build -c Release
+    test: dotnet test -c Release
+    ci_workflow: Build & Test
+    merge_mode: native
+    rebase_queue: true
+    notes:
+      - master requires 1 code-owner review plus codecov/patch and codecov/project (strict). The PAT approval satisfies the review.
+
+  - name: CoffeeMachine
+    default_branch: master
+    private: true
+    stack: dotnet
+    build: dotnet build
+    test: dotnet test
+    ci_workflow: .NET
+    merge_mode: after-ci
+
+  - name: petrsvihlik.com
+    default_branch: master
+    stack: dotnet
+    build: dotnet build -c Release
+    test: dotnet test -c Release
+    ci_workflow: .NET Core
+    merge_mode: native
+    notes:
+      - Statiq static site; Dependabot PRs had no auto-merge before the central callers.
+
+  - name: wopihost-community
+    default_branch: main
+    private: true
+    stack: node
+    build: npm ci && npm run build --if-present
+    test: npm test --if-present
+    ci_workflow: CI
+    merge_mode: after-ci
+    post_merge_workflow: deploy.yml
+    notes:
+      - main must stay unprotected; the portal's /api/state function and the daily collector push to it directly.
+      - react and react-dom must move together (grouped in dependabot.yml).
+
+  - name: k-pop-clock
+    default_branch: main
+    stack: node
+    build: npm ci && npm run build
+    test: npm test --if-present
+    ci_workflow: CI
+    merge_mode: native
+
+  - name: lunar-adventures
+    default_branch: main
+    stack: static
+    merge_mode: native
+    notes:
+      - No CI; only GitHub Actions are tracked by Dependabot.
+      - Any commit touching a file in sw.js FILES must bump the CACHE version (see CLAUDE.md).
+
+  - name: Microsoft.CobaltCore
+    default_branch: master
+    private: true
+    stack: dotnet
+    build: dotnet build src/Microsoft.CobaltCore.sln -c Release
+    ci_workflow: Build
+    merge_mode: manual
+    notes:
+      - No dependabot.yml yet.
+
+  - name: petrsvihlik
+    default_branch: master
+    stack: none
+    merge_mode: manual
+    notes:
+      - GitHub profile README only; nothing to update.

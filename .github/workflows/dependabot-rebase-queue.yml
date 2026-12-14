@@ -1,0 +1,168 @@
+name: Dependabot rebase queue (reusable)
+
+# For repos whose branch rules require PRs to be up to date with the base branch.
+# Dependabot only rebases PRs that conflict, so a PR that is merely behind sits
+# unmergeable. Each time the base moves, this asks Dependabot to rebase the oldest
+# auto-merging PR that has fallen behind, one PR per run, so the queue drains serially:
+# rebased PR -> CI -> auto-merge -> base moves -> next run.
+#
+# Commands go through @dependabot comments posted with AUTOMATION_PAT (Dependabot ignores
+# commands from github-actions[bot]; an update-branch push made with GITHUB_TOKEN would
+# not re-run CI). `@dependabot rebase` is a no-op when Dependabot's recorded base already
+# matches the tip even though git reports the branch behind, so after a quiet window the
+# job escalates to the unconditional `@dependabot recreate`. Requests are matched against
+# comments newer than the head commit, so a cancelled run's pending request is resumed by
+# the next run instead of repeated.
+#
+# Caller triggers: push to the default branch, workflow_run of the PR CI workflow
+# (merges made by github-actions[bot] emit no push event), a daily schedule, and
+# workflow_dispatch. See templates/dependabot-rebase-queue.yml.
+
+on:
+  workflow_call:
+    inputs:
+      rebase-window-seconds:
+        type: number
+        default: 1200
+    secrets:
+      AUTOMATION_PAT:
+        required: false
+      DEPENDABOT_AUTOMATION_PAT:
+        description: "Legacy name used by WopiHost; AUTOMATION_PAT wins when both are set."
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebase-next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - name: Ask Dependabot to update the oldest stale auto-merging PR
+      env:
+        AUTOMATION_PAT: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT }}
+        GH_TOKEN: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT || github.token }}
+        REPO: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        REBASE_WINDOW_SECONDS: ${{ inputs.rebase-window-seconds }}
+      run: |
+        set -euo pipefail
+
+
+        if [ -z "$AUTOMATION_PAT" ]; then
+          echo "::warning::AUTOMATION_PAT is not set. Dependabot rejects @dependabot commands from github-actions[bot], so there is no point posting one — stale Dependabot PRs will sit until someone comments '@dependabot rebase' or updates the branch by hand."
+          exit 0
+        fi
+
+        if [ "$EVENT_NAME" = "workflow_run" ]; then
+          case "$HEAD_BRANCH" in
+            dependabot/*) ;;
+            *) echo "CI completion for '$HEAD_BRANCH' is not a Dependabot PR."; exit 0 ;;
+          esac
+          # CI completing is the cue that auto-merge is imminent, not that it happened.
+          # Wait for the PR to merge (or close) so the compare below sees the moved
+          # master; a PR still open after the timeout means a failed or missing check,
+          # in which case master didn't move and the drain below no-ops.
+          for _ in $(seq 1 30); do
+            state=$(gh pr view "$HEAD_BRANCH" --repo "$REPO" --json state --jq '.state' 2>/dev/null || echo "UNKNOWN")
+            if [ "$state" != "OPEN" ]; then
+              break
+            fi
+            sleep 20
+          done
+        fi
+
+        # Only PRs with auto-merge enabled: a PR being held back on purpose shouldn't
+        # burn CI on rebases, and (merging nothing) it would stall the serial drain.
+        prs=$(gh pr list --repo "$REPO" --author "app/dependabot" --state open \
+          --json number,baseRefName,headRefName,autoMergeRequest,createdAt \
+          --jq 'sort_by(.createdAt) | .[] | select(.autoMergeRequest != null)
+                | [.number, .baseRefName, .headRefName] | @tsv')
+
+        if [ -z "$prs" ]; then
+          echo "No open auto-merging Dependabot PRs."
+          exit 0
+        fi
+
+        number=""
+        while IFS=$'\t' read -r candidate base head; do
+          behind=$(gh api "repos/$REPO/compare/$base...$head" --jq '.behind_by')
+          if [ "$behind" -gt 0 ]; then
+            echo "PR #$candidate ($head) is $behind commit(s) behind $base."
+            number=$candidate
+            break
+          fi
+          echo "PR #$candidate ($head) is up to date with $base."
+        done <<< "$prs"
+
+        if [ -z "$number" ]; then
+          echo "No stale Dependabot PRs to update."
+          exit 0
+        fi
+
+        head_sha() {
+          gh pr view "$number" --repo "$REPO" --json headRefOid --jq '.headRefOid'
+        }
+
+        sha=$(head_sha)
+        head_epoch=$(date -d "$(gh api "repos/$REPO/commits/$sha" --jq '.commit.committer.date')" +%s)
+
+        # Fetched as a statement of its own rather than inside latest_comment: an empty
+        # result there is indistinguishable from "nothing has been asked yet", so a
+        # failed request would escalate a PR that was only waiting. This way it aborts.
+        comments=$(mktemp)
+        refresh_comments() {
+          gh api "repos/$REPO/issues/$number/comments?sort=created&direction=desc&per_page=100" > "$comments"
+        }
+
+        # Timestamp of the newest comment matching a pattern that postdates the head
+        # commit, or empty. Scoping to that window keeps every decision below about the
+        # branch as it stands now rather than about an already-superseded revision.
+        latest_comment() {
+          jq -r --argjson since "$head_epoch" --arg pattern "$1" \
+            '[.[] | select((.created_at | fromdateiso8601) > $since)
+                  | select(.body | test($pattern; "i"))]
+             | max_by(.created_at) | .created_at // ""' "$comments"
+        }
+
+        refresh_comments
+
+        if [ -n "$(latest_comment '^@dependabot recreate')" ]; then
+          echo "::warning::PR #$number is behind $base and a recreate was already requested against $sha without effect. No Dependabot command is left to try — the branch needs a manual update, or a close and reopen."
+          exit 0
+        fi
+
+        requested_at=$(latest_comment '^@dependabot rebase')
+        if [ -z "$requested_at" ]; then
+          echo "Requesting a rebase of PR #$number."
+          gh pr comment "$number" --repo "$REPO" --body "@dependabot rebase"
+          requested_epoch=$(date -u +%s)
+        else
+          echo "A rebase of PR #$number was already requested at $requested_at and $sha has not moved since."
+          requested_epoch=$(date -d "$requested_at" +%s)
+        fi
+
+        deadline=$((requested_epoch + REBASE_WINDOW_SECONDS))
+        while :; do
+          current=$(head_sha)
+          if [ "$current" != "$sha" ]; then
+            echo "Dependabot rebased PR #$number onto $current."
+            exit 0
+          fi
+          refresh_comments
+          if [ -n "$(latest_comment 'base commit for this pull request has not changed')" ]; then
+            echo "Dependabot declined the rebase — it considers PR #$number current despite it being behind $base."
+            break
+          fi
+          if [ "$(date -u +%s)" -ge "$deadline" ]; then
+            echo "PR #$number went unrebased for the whole window."
+            break
+          fi
+          sleep 30
+        done
+
+        echo "Requesting a recreate of PR #$number."
+        gh pr comment "$number" --repo "$REPO" --body "@dependabot recreate"

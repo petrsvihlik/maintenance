@@ -1,0 +1,123 @@
+name: Dependabot auto-merge (reusable)
+
+# Called from each repo's thin caller (see templates/). Two modes:
+#
+#   native    Public repos with branch protection. Caller triggers on pull_request_target;
+#             this approves the PR (with the PAT, so a code-owner review rule is satisfied)
+#             and enables GitHub auto-merge, which waits for the required checks.
+#   after-ci  Private repos on the Free plan, which have neither auto-merge nor branch
+#             protection. Caller triggers on workflow_run of its CI workflow; this merges
+#             the PR directly once that CI run succeeded.
+#
+# The merge uses AUTOMATION_PAT when present: merges made with GITHUB_TOKEN emit no push
+# event, so on-push workflows (deploys, CodeQL, the rebase queue) would silently skip them.
+#
+# Major bumps are left open with a comment unless allow-major is true; the scheduled
+# Claude shepherd picks them up. The major check parses "from X to Y" in the PR title and
+# body (covers grouped PRs) instead of depending on dependabot/fetch-metadata.
+#
+# No PR code is checked out or executed here.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "native | after-ci"
+        type: string
+        default: native
+      allow-major:
+        type: boolean
+        default: false
+      post-merge-workflow:
+        description: "Workflow file to dispatch on the default branch after an after-ci merge (e.g. deploy.yml)."
+        type: string
+        default: ""
+    secrets:
+      AUTOMATION_PAT:
+        required: false
+      DEPENDABOT_AUTOMATION_PAT:
+        description: "Legacy name used by WopiHost; AUTOMATION_PAT wins when both are set."
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      (inputs.mode == 'native' && github.event.pull_request.user.login == 'dependabot[bot]') ||
+      (inputs.mode == 'after-ci' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/'))
+    steps:
+      - name: Decide and merge
+        env:
+          MODE: ${{ inputs.mode }}
+          ALLOW_MAJOR: ${{ inputs.allow-major }}
+          POST_MERGE: ${{ inputs.post-merge-workflow }}
+          REPO: ${{ github.repository }}
+          ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PAT: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT }}
+          GH_TOKEN: ${{ secrets.AUTOMATION_PAT || secrets.DEPENDABOT_AUTOMATION_PAT || github.token }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$PAT" ]; then
+            echo "::warning::AUTOMATION_PAT is not set; falling back to GITHUB_TOKEN (cannot satisfy review rules, merges won't trigger on-push workflows)."
+          fi
+
+          if [ "$MODE" = "after-ci" ]; then
+            pr=$(gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --state open \
+                   --json number,headRefOid,author --jq '.[0]')
+            if [ -z "$pr" ] || [ "$pr" = "null" ]; then
+              echo "No open PR for $HEAD_BRANCH."; exit 0
+            fi
+            if [ "$(jq -r '.author.login' <<<"$pr")" != "app/dependabot" ]; then
+              echo "PR author is not Dependabot."; exit 0
+            fi
+            if [ "$(jq -r '.headRefOid' <<<"$pr")" != "$HEAD_SHA" ]; then
+              echo "PR head moved since this CI run; a newer run will decide."; exit 0
+            fi
+            PR_NUMBER=$(jq -r '.number' <<<"$pr")
+          fi
+
+          text=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,body --jq '.title + "\n" + .body')
+          is_major=$(grep -oiE 'from `?v?[0-9]+[^ `]*`? to `?v?[0-9]+' <<<"$text" \
+            | sed -E 's/[`v]//g; s/from ([0-9]+)[^ ]* to ([0-9]+).*/\1 \2/I' \
+            | awk '$1 != $2 { found=1 } END { print found ? "true" : "false" }')
+          echo "PR #$PR_NUMBER major=$is_major"
+
+          if [ "$is_major" = "true" ] && [ "$ALLOW_MAJOR" != "true" ]; then
+            if [ "$MODE" = "after-ci" ] || [ "$ACTION" = "opened" ]; then
+              existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '[.[] | select(.body | startswith("Major version update"))] | length')
+              if [ "$existing" = "0" ]; then
+                gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
+                  "Major version update, not auto-merged. The scheduled dependency shepherd will try the upgrade; otherwise review and merge manually."
+              fi
+            fi
+            exit 0
+          fi
+
+          if [ -n "$PAT" ]; then
+            gh pr review "$PR_NUMBER" --repo "$REPO" --approve \
+              --body "Auto-approved non-major Dependabot update." || echo "::notice::approval skipped"
+          fi
+
+          if [ "$MODE" = "native" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
+          else
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --delete-branch
+            if [ -n "$POST_MERGE" ]; then
+              default=$(gh api "repos/$REPO" --jq .default_branch)
+              gh workflow run "$POST_MERGE" --repo "$REPO" --ref "$default" \
+                || echo "::warning::dispatch of $POST_MERGE failed"
+            fi
+          fi
