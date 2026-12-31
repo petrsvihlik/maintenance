@@ -35,11 +35,14 @@ For every repo with `merge_mode` other than `manual` (still *report* on `manual`
 | State | Meaning | Action (act mode) |
 |---|---|---|
 | **in-flight** | auto-merge on (or after-ci repo) and checks pending, or opened < 6 h ago | Leave it. |
-| **green-stuck** | all checks green but still open > 6 h | Find why: missing approval, behind base, auto-merge never enabled (caller workflow failed to start), queue wedged. Fix the cause (approve, `@dependabot rebase`, then `@dependabot recreate` if the rebase is refused), then merge with squash. |
-| **conflicting** | `mergeable == false` | Comment `@dependabot rebase`; if a rebase was already asked since the head commit, `@dependabot recreate`. |
+| **green-stuck** | all checks green but still open > 6 h | Find why: missing approval, behind base, auto-merge never enabled (caller workflow failed to start), queue wedged. Fix the cause (approve; if behind base, update the branch with `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch` and wait for CI), then merge with squash. |
+| **conflicting** | `mergeable == false` | Dependabot normally rebases these itself. If still conflicting after a day, redo the bump on a new branch as in step 3.4. |
 | **red** | a required check failed | Go to step 3. |
 | **major** | major bump, not allowed to auto-merge | Go to step 3, but only merge if `allow_major: true` for that repo. |
 | **superseded** | a newer PR bumps the same package | Close it with a one-line comment. |
+
+Cloud sessions can't post `@dependabot` commands: a safety filter defuses them in the comment.
+Don't try to get around it; only the rebase queue workflow sends them.
 
 Never merge with a failing or missing required check, never bypass branch protection with
 admin rights, never force-push a branch you didn't create, never disable or skip tests.
