@@ -2,7 +2,8 @@ name: Dependabot auto-merge (reusable)
 
 # Called from each repo's thin caller (see templates/). Two modes:
 #
-#   native    Public repos with branch protection. Caller triggers on pull_request_target;
+#   native    Public repos with branch protection. Caller triggers on pull_request (GitHub
+#             blocks pull_request_target on public repos unless an Actions policy allows it);
 #             this approves the PR (with the PAT, so a code-owner review rule is satisfied)
 #             and enables GitHub auto-merge, which waits for the required checks.
 #   after-ci  Private repos on the Free plan, which have neither auto-merge nor branch
@@ -18,6 +19,11 @@ name: Dependabot auto-merge (reusable)
 # body (covers grouped PRs) instead of depending on dependabot/fetch-metadata: a major bump,
 # or a minor bump of a 0.x package, counts as breaking; drafts and PRs with no parseable
 # version are never merged.
+#
+# Runs triggered by Dependabot on pull_request read Dependabot secrets, not Actions secrets,
+# so native repos need AUTOMATION_PAT in both stores. A Dependabot rebase dismisses an earlier
+# approval where the repo dismisses stale reviews, so callers also trigger on synchronize; only
+# Dependabot's own pushes count there, so commits someone else adds are not auto-approved.
 #
 # No PR code is checked out or executed here.
 
@@ -56,7 +62,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
-      (inputs.mode == 'native' && github.event.pull_request.user.login == 'dependabot[bot]') ||
+      (inputs.mode == 'native' &&
+       github.event.pull_request.user.login == 'dependabot[bot]' &&
+       (github.event.action != 'synchronize' || github.actor == 'dependabot[bot]')) ||
       (inputs.mode == 'after-ci' &&
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success' &&

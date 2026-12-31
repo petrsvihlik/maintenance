@@ -26,7 +26,9 @@ procedure is defined once here; the repos only carry thin callers.
    placeholders (`CI_WORKFLOW_NAME`, `DEFAULT_BRANCH`).
 3. Add the `AUTOMATION_PAT` secret (fine-grained PAT owned by petrsvihlik: Contents and
    Pull requests read/write on the repo) under **Settings → Secrets and variables →
-   Actions**. Personal accounts have no shared secrets, so this is per repo.
+   Actions**. Public (`native`) repos also need it under **Dependabot** on the same page,
+   because runs triggered by Dependabot on `pull_request` only see Dependabot secrets.
+   Personal accounts have no shared secrets, so this is per repo.
 4. Public repos: enable **Allow auto-merge** in the repo settings.
 
 ## Versioning
