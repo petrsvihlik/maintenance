@@ -12,9 +12,11 @@ its gotchas. Repo `notes` and each repo's own CLAUDE.md override anything here.
 
 ## Run modes
 
-- **report** (default when the prompt doesn't say otherwise, and always on the first run):
-  inspect and diagnose, change nothing, write the report.
-- **act**: do the fixes and merges below.
+- **act** (default): do the fixes and merges below. rocky gave standing permission on
+  2026-12-31 to merge green PRs and clean fixes without asking, within the rules below.
+  Bring rocky only decisions with a real trade-off.
+- **report** (only when the prompt asks for it): inspect and diagnose, change nothing,
+  write the report.
 
 ## 1. Collect
 
@@ -60,15 +62,18 @@ admin rights, never force-push a branch you didn't create, never disable or skip
    leave a short comment on the bot PR with the diagnosis and add a Dependabot ignore only
    if rocky has asked for one.
 
-## 4. Drift check (report only)
+## 4. Drift check
 
-Flag, don't fix, repos where:
+Flag repos where the following holds. In act mode, also fix it with a PR when the fix is
+small and has one obvious answer, and merge that PR once its checks are green:
 - `.github/dependabot.yml` is missing, has no `cooldown` (7 days is the convention), or
   doesn't group minor/patch updates.
 - the caller workflows from `templates/` are missing or point at something other than
   `petrsvihlik/maintenance/...@main`.
 - a caller's workflow runs ended in `startup_failure` (usually an action-policy or YAML
-  problem; the PRs then never get auto-merge).
+  problem; the PRs then never get auto-merge). Public repos must trigger on `pull_request`:
+  GitHub blocks `pull_request_target` there unless the repo has an Actions policy allowing
+  it (WopiHost has one).
 
 ## 5. Report
 
